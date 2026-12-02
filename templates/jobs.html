@@ -3,7 +3,8 @@
 {% macro sorter(key, label) %}<a href="?{{ dict(request.args.to_dict(), sort=key)|urlencode }}"{% if sort == key %} style="color:var(--ink)"{% endif %}>{{ label }}</a>{% endmacro %}
 {% block body %}
 <div class="top"><h1>Job cost cards</h1>
-  <a class="btn accent" href="?{{ request.args.to_dict()|urlencode }}&format=xlsx">Download Excel</a>
+  <a class="btn accent" href="?{{ request.args.to_dict()|urlencode }}&format=xlsx&by=jobno">Excel by job number</a>
+  <a class="btn" href="?{{ request.args.to_dict()|urlencode }}&format=xlsx">Excel by customer</a>
   <a class="btn" href="?{{ request.args.to_dict()|urlencode }}&format=csv">Download CSV</a>
   <button class="btn" onclick="window.print()">Print</button></div>
 <form class="filters">

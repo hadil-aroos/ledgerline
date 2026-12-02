@@ -817,12 +817,13 @@ def job_costs():
     tot = {k: sum(j[k] for j in out) for k in ("income", "cogs", "other", "cost", "profit")}
     if request.args.get("format") == "xlsx":
         import job_costs_xlsx
-        wb, _ = job_costs_xlsx.build(con, COMPANY, CURRENCY, start, end, jobs_only=(scope == "jobs"))
+        by = "jobno" if request.args.get("by") == "jobno" else "customer"
+        wb, _ = job_costs_xlsx.build(con, COMPANY, CURRENCY, start, end, jobs_only=(scope == "jobs"), by=by)
         audit("export", "job cost cards (Excel)")
         con.commit()
         return Response(job_costs_xlsx.to_bytes(wb),
                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        headers={"Content-Disposition": 'attachment; filename="job-cost-cards.xlsx"'})
+                        headers={"Content-Disposition": f'attachment; filename="job-cost-cards-by-{by}.xlsx"'})
     if request.args.get("format") == "csv":
         return _csv("job-cost-cards.csv",
                     ["Customer:Job", "Income", "Cost of sales", "Other costs", "Total cost", "Profit", "Margin %",

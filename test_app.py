@@ -46,7 +46,7 @@ pages = ["/", "/accounts", f"/accounts/{bank}", f"/accounts/{bank}?page=1&start=
          "/reports/aging/vendors", "/new/journal", "/new/invoice", "/new/bill", "/new/payment", "/new/billpay",
          "/new/expense", "/admin/users", "/password", "/search?q=bank", "/search?q=35000", "/search",
          "/reports/jobs", "/reports/jobs?scope=all&sort=profit", "/reports/jobs?sort=margin&start=2024-04-01&end=2025-03-31",
-         "/reports/jobs?q=zzzz-no-match", "/reports/jobs?format=csv", "/reports/jobs?format=xlsx"]
+         "/reports/jobs?q=zzzz-no-match", "/reports/jobs?format=csv", "/reports/jobs?format=xlsx", "/reports/jobs?format=xlsx&by=jobno"]
 job = con.execute("SELECT name FROM splits WHERE name LIKE '%:%' GROUP BY name ORDER BY COUNT(*) DESC LIMIT 1").fetchone()
 if job:
     from urllib.parse import quote

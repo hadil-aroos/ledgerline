@@ -19,7 +19,11 @@ own account at the same time from any browser.
 - **Job cost cards:** income, cost of sales, other costs, profit and margin for every customer and
   Customer:Job, with a cost card per job (by account and every line). Download as Excel or CSV, or run
   `python job_costs_xlsx.py out.xlsx [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--jobs-only]`.
-  Only lines tagged with the customer or job in QuickBooks count toward a job.
+  Only lines tagged with the customer or job in QuickBooks count toward a job. The Excel file can also be
+  built per job number (`--by jobno`).
+- **Item detail and quotations (optional):** load an item-level export with `python import_item_lines.py`
+  (see the file's docstring for the QuickBooks report) and the job cards show item code, quantity and rate on
+  every sales line, the items issued from stock, and each job's quotation line by line.
 - **Recording:** invoices, received payments, bills, bill payments, cheques/expenses, journal entries.
   Every entry must balance.
 - **Users and roles:** `viewer` (read only), `accountant` (can record), `admin` (manages users, can delete
