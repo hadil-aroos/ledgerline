@@ -16,6 +16,10 @@ own account at the same time from any browser.
 - **Customers, vendors, items:** lists with balances, contact details and history. Items can be added
   and edited.
 - **Reports:** Profit & Loss, Balance Sheet, Trial Balance, receivables and payables aging. Print or CSV.
+- **Job cost cards:** income, cost of sales, other costs, profit and margin for every customer and
+  Customer:Job, with a cost card per job (by account and every line). Download as Excel or CSV, or run
+  `python job_costs_xlsx.py out.xlsx [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--jobs-only]`.
+  Only lines tagged with the customer or job in QuickBooks count toward a job.
 - **Recording:** invoices, received payments, bills, bill payments, cheques/expenses, journal entries.
   Every entry must balance.
 - **Users and roles:** `viewer` (read only), `accountant` (can record), `admin` (manages users, can delete
