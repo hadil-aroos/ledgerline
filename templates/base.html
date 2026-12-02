@@ -21,6 +21,7 @@
     <a href="{{ url_for('items') }}" class="{{ 'on' if ep=='items' }}">Items &amp; services</a>
     <h6>Reports</h6>
     <a href="{{ url_for('reports') }}" class="{{ 'on' if ep in ('reports','profit_loss','balance_sheet','trial_balance','aging') }}">All reports</a>
+    <a href="{{ url_for('job_costs') }}" class="{{ 'on' if ep in ('job_costs','job_card') }}">Job cost cards</a>
     {% if ROLES[me.role] >= 1 %}
     <h6>Record</h6>
     <a href="{{ url_for('new_doc', kind='invoice') }}" class="{{ 'on' if request.view_args and request.view_args.get('kind')=='invoice' }}">New invoice</a>

@@ -13,6 +13,8 @@
     <a class="btn primary" href="{{ url_for('aging', kind='customers') }}">Open</a></div>
   <div class="card"><h3>Payables aging</h3><p>What you owe each vendor, by age.</p>
     <a class="btn primary" href="{{ url_for('aging', kind='vendors') }}">Open</a></div>
+  <div class="card"><h3>Job cost cards</h3><p>Income, cost of sales, other costs and profit for every customer job, with a full cost card per job.</p>
+    <a class="btn primary" href="{{ url_for('job_costs') }}">Open</a></div>
   <div class="card"><h3>Account register</h3><p>Every line posted to one account with a running balance.</p>
     <a class="btn primary" href="{{ url_for('accounts') }}">Pick an account</a></div>
 </div>

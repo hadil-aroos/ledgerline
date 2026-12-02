@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Cost card · {{ name }}{% endblock %}
+{% block body %}
+<div class="top"><h1>Cost card</h1>
+  <a class="btn" href="{{ url_for('job_costs') }}">All jobs</a>
+  <a class="btn" href="?{{ request.args.to_dict()|urlencode }}&format=csv">Download CSV</a>
+  <button class="btn" onclick="window.print()">Print</button></div>
+<form class="filters">
+  <input type="hidden" name="name" value="{{ name }}">
+  <div><label>From</label><input type="date" name="start" value="{{ start or '' }}"></div>
+  <div><label>To</label><input type="date" name="end" value="{{ end or '' }}"></div>
+  <button class="btn">Run</button>
+</form>
+<div class="panel">
+  <h2 style="margin:0 0 2px">{{ name }}</h2>
+  <p class="muted" style="margin-top:0">{{ company }} · {{ currency }} ·
+    {% if start or end %}{{ start|string|dmy if start else 'start' }} – {{ end|string|dmy if end else 'today' }}{% else %}all dates{% endif %}
+    {% if s.first %}· activity {{ s.first|dmy }} – {{ s.last|dmy }}{% endif %}</p>
+  <div class="kpis" style="margin-bottom:6px">
+    <div class="kpi"><div class="l">Income</div><div class="v">{{ s.income|money }}</div></div>
+    <div class="kpi"><div class="l">Cost of sales</div><div class="v">{{ s.cogs|money }}</div></div>
+    <div class="kpi"><div class="l">Other costs</div><div class="v">{{ s.other|money }}</div></div>
+    <div class="kpi"><div class="l">Total cost</div><div class="v">{{ s.cost|money }}</div></div>
+    <div class="kpi"><div class="l">Profit</div><div class="v {{ 'neg' if s.profit < 0 else 'pos' }}">{{ s.profit|money }}</div>
+      <div class="s">Margin {{ '%.1f%%'|format(s.margin) if s.margin is not none else '—' }}</div></div>
+  </div>
+</div>
+
+<div class="panel">
+  <h3 style="margin-top:0">Summary by account</h3>
+  <table>
+    {% for sec in sections %}
+    <tr class="sub"><td>{{ sec.title }}</td><td class="n muted">Lines</td><td class="n">Amount</td></tr>
+    {% for aid, acc, v, n in sec.accounts %}
+    <tr><td class="indent1"><a href="{{ url_for('register', aid=aid) }}">{{ acc }}</a></td><td class="n muted">{{ n }}</td><td class="n">{{ v|money }}</td></tr>
+    {% else %}<tr><td class="indent1 muted" colspan="3">None</td></tr>{% endfor %}
+    <tr class="tot"><td>Total {{ sec.title|lower }}</td><td></td><td class="n">{{ sec.total|money }}</td></tr>
+    {% endfor %}
+    <tr class="tot"><td style="font-size:16px">Profit</td><td></td><td class="n {{ 'neg' if s.profit < 0 else 'pos' }}" style="font-size:16px">{{ s.profit|money }}</td></tr>
+  </table>
+</div>
+
+{% for sec in sections if sec.lines %}
+<div class="panel scroll">
+  <h3 style="margin-top:0">{{ sec.title }} · detail</h3>
+  <table>
+    <tr><th>Date</th><th>Type</th><th>Num</th><th>Account</th><th>Memo</th><th class="n">Amount</th></tr>
+    {% for l in sec.lines %}
+    <tr><td>{{ l.date|dmy }}</td><td><a href="{{ url_for('transaction', tid=l.tid) }}">{{ l.ttype }}</a></td><td>{{ l.num }}</td>
+      <td>{{ l.account }}</td><td>{{ l.memo }}</td><td class="n {{ 'neg' if l.amount < 0 }}">{{ l.amount|money }}</td></tr>
+    {% endfor %}
+    <tr class="tot"><td colspan="5">Total {{ sec.title|lower }}</td><td class="n">{{ sec.total|money }}</td></tr>
+  </table>
+</div>
+{% endfor %}
+{% endblock %}

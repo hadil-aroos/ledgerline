@@ -744,6 +744,136 @@ def aging(kind):
     return render_template("aging.html", kind=kind, rows=out, buckets=buckets, totals=totals, asof=asof)
 
 
+# Job costing: QuickBooks puts the customer or "Customer:Job" on each income and cost line,
+# so a job's cost card is every profit-and-loss line carrying that name.
+_JOB_SECTIONS = (("Income", db.INCOME_TYPES, -1), ("Cost of sales", db.COGS_TYPES, 1),
+                 ("Other costs", db.EXPENSE_TYPES, 1))
+
+
+def _job_period():
+    start = parse_date(request.args.get("start"), None)
+    end = parse_date(request.args.get("end"), None)
+    where, params = "", []
+    if start:
+        where += " AND t.date>=?"; params.append(start.isoformat())
+    if end:
+        where += " AND t.date<=?"; params.append(end.isoformat())
+    return start, end, where, params
+
+
+def _ph(seq):
+    return ",".join("?" * len(seq))
+
+
+@app.route("/reports/jobs")
+@login_required()
+def job_costs():
+    start, end, where, params = _job_period()
+    scope = request.args.get("scope", "jobs")
+    q = (request.args.get("q") or "").strip()
+    sort = request.args.get("sort", "cost")
+    con = get_db()
+    pl = db.INCOME_TYPES + db.COGS_TYPES + db.EXPENSE_TYPES
+    rows = con.execute(
+        f"""SELECT s.name, a.type, SUM(s.debit-s.credit) v, MIN(t.date) first, MAX(t.date) last,
+                   COUNT(DISTINCT t.id) n
+            FROM splits s JOIN accounts a ON a.id=s.account_id JOIN transactions t ON t.id=s.trans_id
+            WHERE s.name<>'' AND a.type IN ({_ph(pl)}){where} GROUP BY s.name, a.type""",
+        list(pl) + params).fetchall()
+    vendors = {r[0] for r in con.execute("SELECT full_name FROM vendors")}
+    customers = {r[0] for r in con.execute("SELECT full_name FROM customers")}
+    jobs = {}
+    for r in rows:
+        name = r["name"]
+        if scope == "jobs" and ":" not in name:
+            continue
+        if ":" not in name and name in vendors and name not in customers:
+            continue  # plain vendor names on expense lines are not jobs
+        if q and q.lower() not in name.lower():
+            continue
+        j = jobs.setdefault(name, {"name": name, "income": 0.0, "cogs": 0.0, "other": 0.0,
+                                   "first": r["first"], "last": r["last"], "n": 0})
+        if r["type"] in db.INCOME_TYPES:
+            j["income"] -= r["v"]
+        elif r["type"] in db.COGS_TYPES:
+            j["cogs"] += r["v"]
+        else:
+            j["other"] += r["v"]
+        j["first"] = min(j["first"], r["first"]); j["last"] = max(j["last"], r["last"])
+        j["n"] = max(j["n"], r["n"])
+    out = []
+    for j in jobs.values():
+        j["cost"] = j["cogs"] + j["other"]
+        j["profit"] = j["income"] - j["cost"]
+        j["margin"] = (j["profit"] / j["income"] * 100) if abs(j["income"]) > 0.005 else None
+        if abs(j["income"]) > 0.005 or abs(j["cost"]) > 0.005:
+            out.append(j)
+    keys = {"name": lambda j: j["name"].lower(), "income": lambda j: -j["income"], "profit": lambda j: -j["profit"],
+            "margin": lambda j: (j["margin"] is None, j["margin"] if j["margin"] is not None else 0),
+            "last": lambda j: j["last"], "cost": lambda j: -j["cost"]}
+    out.sort(key=keys.get(sort, keys["cost"]))
+    if sort == "last":
+        out.reverse()
+    tot = {k: sum(j[k] for j in out) for k in ("income", "cogs", "other", "cost", "profit")}
+    if request.args.get("format") == "xlsx":
+        import job_costs_xlsx
+        wb, _ = job_costs_xlsx.build(con, COMPANY, CURRENCY, start, end, jobs_only=(scope == "jobs"))
+        audit("export", "job cost cards (Excel)")
+        con.commit()
+        return Response(job_costs_xlsx.to_bytes(wb),
+                        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": 'attachment; filename="job-cost-cards.xlsx"'})
+    if request.args.get("format") == "csv":
+        return _csv("job-cost-cards.csv",
+                    ["Customer:Job", "Income", "Cost of sales", "Other costs", "Total cost", "Profit", "Margin %",
+                     "First date", "Last date"],
+                    [[j["name"], round(j["income"], 2), round(j["cogs"], 2), round(j["other"], 2), round(j["cost"], 2),
+                      round(j["profit"], 2), "" if j["margin"] is None else round(j["margin"], 1), j["first"], j["last"]]
+                     for j in out])
+    return render_template("jobs.html", jobs=out, tot=tot, start=start, end=end, scope=scope, q=q, sort=sort)
+
+
+@app.route("/reports/jobs/card")
+@login_required()
+def job_card():
+    name = request.args.get("name", "")
+    if not name:
+        abort(404)
+    start, end, where, params = _job_period()
+    con = get_db()
+    pl = db.INCOME_TYPES + db.COGS_TYPES + db.EXPENSE_TYPES
+    lines = con.execute(
+        f"""SELECT t.id tid, t.date, t.type ttype, t.num, s.memo, a.id aid, a.full_name account, a.type,
+                   s.debit-s.credit v
+            FROM splits s JOIN accounts a ON a.id=s.account_id JOIN transactions t ON t.id=s.trans_id
+            WHERE s.name=? AND a.type IN ({_ph(pl)}){where} ORDER BY t.date, t.id, s.id""",
+        [name] + list(pl) + params).fetchall()
+    if not lines and not (start or end):
+        abort(404)
+    sections = []
+    for title, types, sign in _JOB_SECTIONS:
+        sl = [dict(l, amount=l["v"] * sign) for l in lines if l["type"] in types]
+        by_acc = defaultdict(lambda: [0.0, 0])
+        for l in sl:
+            by_acc[(l["aid"], l["account"])][0] += l["amount"]
+            by_acc[(l["aid"], l["account"])][1] += 1
+        accs = sorted(((aid, acc, v, n) for (aid, acc), (v, n) in by_acc.items()), key=lambda x: -abs(x[2]))
+        sections.append({"title": title, "lines": sl, "accounts": accs, "total": sum(l["amount"] for l in sl)})
+    income, cogs, other = (s["total"] for s in sections)
+    cost = cogs + other
+    summary = {"income": income, "cogs": cogs, "other": other, "cost": cost, "profit": income - cost,
+               "margin": ((income - cost) / income * 100) if abs(income) > 0.005 else None,
+               "first": lines[0]["date"] if lines else None, "last": lines[-1]["date"] if lines else None}
+    if request.args.get("format") == "csv":
+        out = [[s["title"], l["date"], l["ttype"], l["num"], l["account"], l["memo"], round(l["amount"], 2)]
+               for s in sections for l in s["lines"]]
+        out += [["", "", "", "", "Total income", "", round(income, 2)], ["", "", "", "", "Total cost", "", round(cost, 2)],
+                ["", "", "", "", "Profit", "", round(income - cost, 2)]]
+        safe = "".join(c if c.isalnum() else "_" for c in name)[:60]
+        return _csv(f"cost-card_{safe}.csv", ["Section", "Date", "Type", "Num", "Account", "Memo", "Amount"], out)
+    return render_template("job_card.html", name=name, sections=sections, s=summary, start=start, end=end)
+
+
 # ---------------------------------------------------------------- entry forms
 
 def _account_options(types=None):

@@ -44,7 +44,14 @@ pages = ["/", "/accounts", f"/accounts/{bank}", f"/accounts/{bank}?page=1&start=
          f"/customers/{cust}", f"/vendors/{vend}", "/items", "/items?q=camera", "/reports", "/reports/profit-loss",
          "/reports/profit-loss?format=csv", "/reports/balance-sheet", "/reports/trial-balance", "/reports/aging/customers",
          "/reports/aging/vendors", "/new/journal", "/new/invoice", "/new/bill", "/new/payment", "/new/billpay",
-         "/new/expense", "/admin/users", "/password", "/search?q=bank", "/search?q=35000", "/search"]
+         "/new/expense", "/admin/users", "/password", "/search?q=bank", "/search?q=35000", "/search",
+         "/reports/jobs", "/reports/jobs?scope=all&sort=profit", "/reports/jobs?sort=margin&start=2024-04-01&end=2025-03-31",
+         "/reports/jobs?q=zzzz-no-match", "/reports/jobs?format=csv", "/reports/jobs?format=xlsx"]
+job = con.execute("SELECT name FROM splits WHERE name LIKE '%:%' GROUP BY name ORDER BY COUNT(*) DESC LIMIT 1").fetchone()
+if job:
+    from urllib.parse import quote
+    pages += [f"/reports/jobs/card?name={quote(job[0])}", f"/reports/jobs/card?name={quote(job[0])}&format=csv",
+              f"/reports/jobs/card?name={quote(job[0])}&start=2099-01-01"]
 for p in pages:
     r = c.get(p)
     ok = r.status_code == 200

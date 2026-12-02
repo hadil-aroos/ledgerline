@@ -2,6 +2,7 @@
 {% block title %}{{ p.full_name }}{% endblock %}
 {% block body %}
 <div class="top"><h1>{{ p.full_name }}</h1>
+  {% if kind == 'customers' %}<a class="btn" href="{{ url_for('job_costs', q=p.full_name, scope='all') }}">Job cost cards</a>{% endif %}
   {% if ROLES[me.role] >= 1 %}
     {% if kind == 'customers' %}
       <a class="btn accent" href="{{ url_for('new_doc', kind='invoice', party=p.full_name) }}">New invoice</a>

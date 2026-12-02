@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Job cost cards{% endblock %}
+{% macro sorter(key, label) %}<a href="?{{ dict(request.args.to_dict(), sort=key)|urlencode }}"{% if sort == key %} style="color:var(--ink)"{% endif %}>{{ label }}</a>{% endmacro %}
+{% block body %}
+<div class="top"><h1>Job cost cards</h1>
+  <a class="btn accent" href="?{{ request.args.to_dict()|urlencode }}&format=xlsx">Download Excel</a>
+  <a class="btn" href="?{{ request.args.to_dict()|urlencode }}&format=csv">Download CSV</a>
+  <button class="btn" onclick="window.print()">Print</button></div>
+<form class="filters">
+  <div><label>Search</label><input name="q" value="{{ q }}" placeholder="Customer or job"></div>
+  <div><label>Show</label><select name="scope">
+    <option value="jobs" {{ 'selected' if scope == 'jobs' }}>Jobs only (Customer:Job)</option>
+    <option value="all" {{ 'selected' if scope == 'all' }}>Jobs and customers</option></select></div>
+  <div><label>From</label><input type="date" name="start" value="{{ start or '' }}"></div>
+  <div><label>To</label><input type="date" name="end" value="{{ end or '' }}"></div>
+  <input type="hidden" name="sort" value="{{ sort }}">
+  <button class="btn">Run</button> <a class="btn" href="{{ url_for('job_costs') }}">Clear</a>
+</form>
+<div class="kpis">
+  <div class="kpi"><div class="l">Jobs</div><div class="v">{{ jobs|length }}</div><div class="s">{{ 'all dates' if not start and not end else 'in period' }}</div></div>
+  <div class="kpi"><div class="l">Income</div><div class="v">{{ tot.income|money }}</div></div>
+  <div class="kpi"><div class="l">Total cost</div><div class="v">{{ tot.cost|money }}</div>
+    <div class="s">Cost of sales {{ tot.cogs|money }} · other {{ tot.other|money }}</div></div>
+  <div class="kpi"><div class="l">Profit</div><div class="v {{ 'neg' if tot.profit < 0 else 'pos' }}">{{ tot.profit|money }}</div></div>
+</div>
+<div class="panel scroll">
+  <p class="muted" style="margin-top:0">{{ company }} · {{ currency }} · Built from every income and cost line tagged with the customer or job in QuickBooks. Open a job for its full cost card.</p>
+  <table>
+    <tr><th>{{ sorter('name', 'Customer:Job') }}</th><th class="n">{{ sorter('income', 'Income') }}</th>
+      <th class="n">Cost of sales</th><th class="n">Other costs</th><th class="n">{{ sorter('cost', 'Total cost') }}</th>
+      <th class="n">{{ sorter('profit', 'Profit') }}</th><th class="n">{{ sorter('margin', 'Margin') }}</th>
+      <th class="n">{{ sorter('last', 'Last activity') }}</th></tr>
+    {% for j in jobs %}
+    <tr><td><a href="{{ url_for('job_card', name=j.name, start=start or '', end=end or '') }}">{{ j.name }}</a></td>
+      <td class="n">{{ j.income|money(true) }}</td><td class="n">{{ j.cogs|money(true) }}</td>
+      <td class="n">{{ j.other|money(true) }}</td><td class="n"><strong>{{ j.cost|money(true) }}</strong></td>
+      <td class="n {{ 'neg' if j.profit < 0 else 'pos' }}">{{ j.profit|money }}</td>
+      <td class="n {{ 'neg' if j.margin is not none and j.margin < 0 }}">{{ '%.1f%%'|format(j.margin) if j.margin is not none else '—' }}</td>
+      <td class="n">{{ j.last|dmy }}</td></tr>
+    {% else %}<tr><td colspan="8" class="muted">No jobs match.</td></tr>{% endfor %}
+    <tr class="tot"><td>Total</td><td class="n">{{ tot.income|money }}</td><td class="n">{{ tot.cogs|money }}</td>
+      <td class="n">{{ tot.other|money }}</td><td class="n">{{ tot.cost|money }}</td><td class="n">{{ tot.profit|money }}</td><td></td><td></td></tr>
+  </table>
+</div>
+{% endblock %}
