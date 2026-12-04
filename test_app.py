@@ -7,6 +7,7 @@ import re
 import shutil
 import sys
 import tempfile
+from urllib.parse import quote
 
 src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "books.db")
 tmp = os.path.join(tempfile.mkdtemp(), "books.db")
@@ -49,9 +50,16 @@ pages = ["/", "/accounts", f"/accounts/{bank}", f"/accounts/{bank}?page=1&start=
          "/reports/jobs?q=zzzz-no-match", "/reports/jobs?format=csv", "/reports/jobs?format=xlsx", "/reports/jobs?format=xlsx&by=jobno"]
 job = con.execute("SELECT name FROM splits WHERE name LIKE '%:%' GROUP BY name ORDER BY COUNT(*) DESC LIMIT 1").fetchone()
 if job:
-    from urllib.parse import quote
     pages += [f"/reports/jobs/card?name={quote(job[0])}", f"/reports/jobs/card?name={quote(job[0])}&format=csv",
               f"/reports/jobs/card?name={quote(job[0])}&start=2099-01-01"]
+try:  # one job number's card (needs the optional item export loaded)
+    est = con.execute("SELECT num FROM item_lines WHERE type='Estimate' AND num LIKE 'JOB/%' LIMIT 1").fetchone()
+except Exception:
+    est = None
+if est:
+    pages.append(f"/reports/jobs?format=xlsx&by=jobno&job={quote(est[0])}")
+r = c.get("/reports/jobs?format=xlsx&job=not-a-job")
+print("bad job number rejected ->", r.status_code == 400); fails += r.status_code != 400
 for p in pages:
     r = c.get(p)
     ok = r.status_code == 200

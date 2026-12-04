@@ -818,12 +818,22 @@ def job_costs():
     if request.args.get("format") == "xlsx":
         import job_costs_xlsx
         by = "jobno" if request.args.get("by") == "jobno" else "customer"
-        wb, _ = job_costs_xlsx.build(con, COMPANY, CURRENCY, start, end, jobs_only=(scope == "jobs"), by=by)
-        audit("export", "job cost cards (Excel)")
+        job = (request.args.get("job") or "").strip()
+        jobno = job_costs_xlsx.job_numbers(job)
+        if job and not jobno:
+            abort(400)
+        if jobno:
+            by = "jobno"
+        wb, built = job_costs_xlsx.build(con, COMPANY, CURRENCY, start, end, jobs_only=(scope == "jobs"), by=by,
+                                         job=jobno[0] if jobno else None)
+        if jobno and not built:
+            abort(404)
+        audit("export", f"job cost card {jobno[0]} (Excel)" if jobno else "job cost cards (Excel)")
         con.commit()
+        fname = f"cost-card-{jobno[0].replace('/', '-')}.xlsx" if jobno else f"job-cost-cards-by-{by}.xlsx"
         return Response(job_costs_xlsx.to_bytes(wb),
                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        headers={"Content-Disposition": f'attachment; filename="job-cost-cards-by-{by}.xlsx"'})
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     if request.args.get("format") == "csv":
         return _csv("job-cost-cards.csv",
                     ["Customer:Job", "Income", "Cost of sales", "Other costs", "Total cost", "Profit", "Margin %",

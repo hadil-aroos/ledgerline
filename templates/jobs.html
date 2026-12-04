@@ -7,6 +7,11 @@
   <a class="btn" href="?{{ request.args.to_dict()|urlencode }}&format=xlsx">Excel by customer</a>
   <a class="btn" href="?{{ request.args.to_dict()|urlencode }}&format=csv">Download CSV</a>
   <button class="btn" onclick="window.print()">Print</button></div>
+<form class="filters" action="{{ url_for('job_costs') }}">
+  <div><label>Cost card for one job number</label><input name="job" placeholder="JOB/26/0001" required></div>
+  <input type="hidden" name="format" value="xlsx"><input type="hidden" name="by" value="jobno">
+  <button class="btn accent">Download Excel</button>
+</form>
 <form class="filters">
   <div><label>Search</label><input name="q" value="{{ q }}" placeholder="Customer or job"></div>
   <div><label>Show</label><select name="scope">

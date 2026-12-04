@@ -1,6 +1,7 @@
 """Job cost cards as an Excel workbook.
 
-  python job_costs_xlsx.py [output.xlsx] [--by jobno|customer] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--jobs-only]
+  python job_costs_xlsx.py [output.xlsx] [--by jobno|customer] [--job JOB/YY/NNNN] [--start YYYY-MM-DD]
+                           [--end YYYY-MM-DD] [--jobs-only]
 
 --by jobno (default): one card per job number (e.g. JOB/24/0001). A line belongs to a job when its memo carries
   the job number (invoices made from an estimate carry "Estimate JOB/..:", stock issued to a job carries the
@@ -409,21 +410,120 @@ def _put(ws, r, values, formats=None):
             c.number_format = formats[k]
 
 
-def build(con, company="", currency="", start=None, end=None, jobs_only=False, by="jobno"):
-    jobs = collect_by_jobno(con, start, end) if by == "jobno" else collect_by_customer(con, start, end, jobs_only)
+class ItemCosts:
+    """Unit cost per item code from the Item List: the Inventory Part's cost when there is one (what the
+    item is bought for), otherwise the cost on any item with that code."""
+
+    def __init__(self, con):
+        self.cost = {}
+        for full, cost, typ in con.execute("SELECT full_name, cost, type FROM items WHERE cost > 0"):
+            code = full.rsplit(":", 1)[-1].strip()
+            if code not in self.cost or typ == "Inventory Part":
+                self.cost[code] = cost
+
+    def get(self, code):
+        return self.cost.get(code)
+
+
+def quote_only_jobs(con, nos):
+    """Cards for job numbers that so far have only a quotation (no sales or costs recorded)."""
+    jobs = {}
+    if not has_item_lines(con):
+        return jobs
+    want = set(nos)
+    for (n,) in con.execute("SELECT DISTINCT num FROM item_lines WHERE type='Estimate'"):
+        found = job_numbers(n)
+        if found and found[0] in want and found[0] not in jobs:
+            jobs[found[0]] = {"title": found[0], "lines": [], "names": Counter(), "desc": [], "invoices": [],
+                              "customer": "", "job": "", "description": "", "income": 0.0, "cogs": 0.0,
+                              "other": 0.0, "cost": 0.0, "profit": 0.0, "margin": None, "first": None,
+                              "last": None, "quote": [], "quoted": 0.0, "quoted_total": 0.0}
+    add_quotations(con, jobs)
+    for j in jobs.values():
+        d = sorted(x for x in j.get("quote_dates", []) if x)
+        j["first"], j["last"] = (d[0], d[-1]) if d else (None, None)
+    return jobs
+
+
+def item_summary(j, costs):
+    """Per item code: quoted qty / unit price / Item List unit cost, sold qty / unit price, issued qty / unit cost."""
+    rows = {}
+
+    def row(code, desc):
+        r = rows.setdefault(code, {"code": code, "desc": desc, "qq": 0.0, "qa": 0.0, "sq": 0.0, "sa": 0.0,
+                                   "iq": 0.0, "ia": 0.0})
+        if not r["desc"] and desc:
+            r["desc"] = desc
+        return r
+
+    for q in j["quote"]:
+        if q["code"] and not q["tax"]:
+            r = row(q["code"], q["desc"])
+            r["qq"] += q["qty"] or 0; r["qa"] += q["amount"]
+    for l in j["lines"]:
+        if not l["code"]:
+            continue
+        r = row(l["code"], l["memo"])
+        if l["sec"] == 0:
+            r["sq"] += l["qty"] or 0; r["sa"] += l["amount"]
+        elif l["type"] == "Inventory Adjust":
+            r["iq"] += l["qty"] or 0; r["ia"] += l["amount"]
+    out = []
+    for r in rows.values():
+        r["unit_list"] = costs.get(r["code"])
+        r["q_price"] = r["qa"] / r["qq"] if r["qq"] else None
+        r["q_cost"] = r["unit_list"] * r["qq"] if r["unit_list"] and r["qq"] else None
+        r["q_margin"] = r["qa"] - r["q_cost"] if r["q_cost"] is not None else None
+        r["s_price"] = r["sa"] / r["sq"] if r["sq"] else None
+        r["unit_actual"] = r["ia"] / r["iq"] if r["iq"] else None
+        r["profit"] = r["sa"] - r["ia"] if (r["sa"] or r["ia"]) else None
+        out.append(r)
+    return out
+
+
+def _qcost(j, costs):
+    """Quotation lines get the Item List unit cost; returns the quotation's total cost."""
+    total = 0.0
+    for q in j["quote"]:
+        u = costs.get(q["code"]) if q["code"] and not q["tax"] else None
+        q["unit_cost"] = u
+        q["cost"] = u * q["qty"] if u and q["qty"] else None
+        total += q["cost"] or 0
+    j["quoted_cost"] = total
+    return total
+
+
+# card grid (one set of widths shared by every table on a card)
+CARD_WIDTHS = [16, 42, 10, 14, 14, 16, 13, 15, 15, 22, 24, 15, 15, 15]
+NC = len(CARD_WIDTHS)
+
+
+def build(con, company="", currency="", start=None, end=None, jobs_only=False, by="jobno", job=None):
+    if by == "jobno":
+        jobs = collect_by_jobno(con, start, end)
+        if job:
+            want = job_numbers(job) or [job.strip().upper()]
+            jobs = {k: v for k, v in jobs.items() if k in want}
+            jobs.update({k: v for k, v in quote_only_jobs(con, want).items() if k not in jobs})
+    else:
+        jobs = collect_by_customer(con, start, end, jobs_only)
     order = sorted(jobs, key=_jobno_key) if by == "jobno" else sorted(jobs, key=lambda n: -jobs[n]["cost"])
     period = f"{start or 'start'} to {end or 'latest'}" if (start or end) else "all dates"
+    costs = ItemCosts(con)
+    for k in order:
+        jobs[k].setdefault("quote", [])
+        _qcost(jobs[k], costs)
     quotes = by == "jobno" and any(jobs[k]["quote"] for k in order)
     wb = Workbook()
-    NC = 10  # card columns
 
     # ---- Cost cards (built first so Summary can link to each card's row)
     cards = wb.active
     cards.title = "Cost cards"
-    for i, w in enumerate([12, 15, 14, 30, 16, 46, 9, 13, 16, 28], 1):
+    for i, w in enumerate(CARD_WIDTHS, 1):
         cards.column_dimensions[get_column_letter(i)].width = w
     anchor = {}
     r = 1
+    M = MONEY
     for key in order:
         j = jobs[key]
         anchor[key] = r
@@ -440,71 +540,102 @@ def build(con, company="", currency="", start=None, end=None, jobs_only=False, b
                 info.append("invoices: " + ", ".join(j["invoices"]))
         else:
             info.append(f"customer: {j['customer']}" + (f" · job: {j['job']}" if j["job"] else ""))
-        info.append(f"activity {j['first']} to {j['last']}")
+        if j["first"]:
+            info.append(f"activity {j['first']} to {j['last']}")
         cards.cell(r, 1, " · ".join(x for x in info if x)).font = Font(italic=True, color="666666")
         r += 1
         if by == "jobno" and j.get("description"):
             cards.cell(r, 1, f"Description: {j['description']}").font = Font(italic=True)
             r += 1
+        if not j["lines"]:
+            cards.cell(r, 1, "Quotation only: no sales or costs recorded for this job yet.").font = Font(
+                italic=True, color="B03A2E")
+            r += 1
         r += 1
         rows = [("Income", "income"), ("Cost of sales", "cogs"), ("Other costs", "other"), ("Total cost", "cost"),
                 ("Profit", "profit")]
         if j["quote"]:
-            rows = [("Quoted (before tax)", "quoted"), ("Quoted total (with tax)", "quoted_total")] + rows
+            rows = [("Quoted (before tax)", "quoted"), ("Quoted total (with tax)", "quoted_total"),
+                    ("Quoted items at Item List cost", "quoted_cost")] + rows
         for label, k in rows:
-            cards.cell(r, 4, label).font = BOLD if k in ("cost", "profit") else Font()
-            v = cards.cell(r, 6, round(j[k], 2)); v.number_format = MONEY
+            cards.cell(r, 2, label).font = BOLD if k in ("cost", "profit") else Font()
+            v = cards.cell(r, 6, round(j[k], 2)); v.number_format = M
             if k in ("cost", "profit"):
                 v.font = BOLD
             r += 1
-        cards.cell(r, 4, "Margin")
+        cards.cell(r, 2, "Margin")
         cards.cell(r, 6, j["margin"] if j["margin"] is not None else "—").number_format = "0.0%"
         r += 2
-        _header(cards, r, ["", "", "Section", "Account", "Lines", "Amount"]); r += 1
-        for i, (title, _, _) in enumerate(SECTIONS):
-            acc = defaultdict(lambda: [0.0, 0])
-            for l in j["lines"]:
-                if l["sec"] == i:
-                    acc[l["account"]][0] += l["amount"]; acc[l["account"]][1] += 1
-            for a, (v, n) in sorted(acc.items(), key=lambda x: -abs(x[1][0])):
-                cards.cell(r, 3, title); cards.cell(r, 4, a); cards.cell(r, 5, n)
-                cards.cell(r, 6, round(v, 2)).number_format = MONEY
-                r += 1
-        r += 1
-        _header(cards, r, ["Date", "Type", "Num", "Account", "Item code", "Description / memo", "Qty", "Rate",
-                           "Amount", "Name"]); r += 1
-        for i, (title, _, _) in enumerate(SECTIONS):
-            sec = [l for l in j["lines"] if l["sec"] == i]
-            if not sec:
-                continue
+        if j["lines"]:
+            _header(cards, r, ["Section", "Account", "Lines", "", "", "Amount"]); r += 1
+            for i, (title, _, _) in enumerate(SECTIONS):
+                acc = defaultdict(lambda: [0.0, 0])
+                for l in j["lines"]:
+                    if l["sec"] == i:
+                        acc[l["account"]][0] += l["amount"]; acc[l["account"]][1] += 1
+                for a, (v, n) in sorted(acc.items(), key=lambda x: -abs(x[1][0])):
+                    _put(cards, r, [title, a, n, None, None, round(v, 2)], {6: M})
+                    r += 1
+            r += 1
+
+        # item summary: unit selling price vs unit cost per item
+        summ = item_summary(j, costs)
+        if summ:
             for col in range(1, NC + 1):
                 cards.cell(r, col).fill = SUB_FILL
-            cards.cell(r, 1, title).font = BOLD; r += 1
-            for l in sec:
-                _put(cards, r, [_d(l["date"]), l["type"], l["num"], l["account"], l["code"], l["memo"], l["qty"],
-                                l["rate"], round(l["amount"], 2), display(l["name"]) + (f" ({l['via']})" if l["via"] else "")],
-                     {1: "dd/mm/yyyy", 7: QTY, 8: MONEY, 9: MONEY})
+            cards.cell(r, 1, "Item summary: unit selling price and unit cost").font = BOLD; r += 1
+            _header(cards, r, ["Item code", "Description", "Qty quoted", "Quoted unit price", "Unit cost (Item List)",
+                               "Quoted amount", "Quoted margin", "Qty sold", "Unit selling price", "Sales",
+                               "Qty issued", "Unit cost (actual)", "Cost (actual)", "Profit (actual)"]); r += 1
+            for s in summ:
+                _put(cards, r, [s["code"], s["desc"], s["qq"] or None, s["q_price"], s["unit_list"],
+                                round(s["qa"], 2) if s["qa"] else None, s["q_margin"], s["sq"] or None, s["s_price"],
+                                round(s["sa"], 2) if s["sa"] else None, s["iq"] or None, s["unit_actual"],
+                                round(s["ia"], 2) if s["ia"] else None, s["profit"]],
+                     {3: QTY, 4: M, 5: M, 6: M, 7: M, 8: QTY, 9: M, 10: M, 11: QTY, 12: M, 13: M, 14: M})
                 r += 1
-            cards.cell(r, 6, f"Total {title.lower()}").font = BOLD
-            t = cards.cell(r, 9, round(sum(l["amount"] for l in sec), 2)); t.number_format = MONEY; t.font = BOLD
-            for col in (6, 9):
-                cards.cell(r, col).border = TOP
             r += 1
+
+        if j["lines"]:
+            _header(cards, r, ["Item code", "Description / memo", "Qty", "Unit selling price", "Unit cost", "Amount",
+                               "Date", "Type", "Num", "Account", "Name"]); r += 1
+            for i, (title, _, _) in enumerate(SECTIONS):
+                sec = [l for l in j["lines"] if l["sec"] == i]
+                if not sec:
+                    continue
+                for col in range(1, NC + 1):
+                    cards.cell(r, col).fill = SUB_FILL
+                cards.cell(r, 1, title).font = BOLD; r += 1
+                for l in sec:
+                    sell, cost = (l["rate"], None) if l["sec"] == 0 else (None, l["rate"])
+                    _put(cards, r, [l["code"], l["memo"], l["qty"], sell, cost, round(l["amount"], 2), _d(l["date"]),
+                                    l["type"], l["num"], l["account"],
+                                    display(l["name"]) + (f" ({l['via']})" if l["via"] else "")],
+                         {3: QTY, 4: M, 5: M, 6: M, 7: "dd/mm/yyyy"})
+                    r += 1
+                cards.cell(r, 2, f"Total {title.lower()}").font = BOLD
+                t = cards.cell(r, 6, round(sum(l["amount"] for l in sec), 2)); t.number_format = M; t.font = BOLD
+                for col in (2, 6):
+                    cards.cell(r, col).border = TOP
+                r += 1
         if j["quote"]:
             r += 1
             for col in range(1, NC + 1):
                 cards.cell(r, col).fill = QUOTE_FILL
             cards.cell(r, 1, f"Quotation (estimate {', '.join(sorted({q['num'] for q in j['quote']}))})").font = BOLD
             r += 1
-            _header(cards, r, ["Date", "Estimate", "", "Item", "Item code", "Description", "Qty", "Rate", "Amount",
-                               "Account"]); r += 1
+            _header(cards, r, ["Item code", "Description", "Qty", "Unit selling price", "Unit cost (Item List)",
+                               "Amount", "Date", "Estimate", "Cost (Item List)", "Margin", "Item", "Account"]); r += 1
             for q in j["quote"]:
-                _put(cards, r, [_d(q["date"]), q["num"], "", q["item"], q["code"], q["desc"], q["qty"], q["rate"],
-                                round(q["amount"], 2), q["account"]], {1: "dd/mm/yyyy", 7: QTY, 8: MONEY, 9: MONEY})
+                margin = q["amount"] - q["cost"] if q["cost"] is not None else None
+                _put(cards, r, [q["code"], q["desc"], q["qty"], q["rate"], q["unit_cost"], round(q["amount"], 2),
+                                _d(q["date"]), q["num"], q["cost"], margin, q["item"], q["account"]],
+                     {3: QTY, 4: M, 5: M, 6: M, 7: "dd/mm/yyyy", 9: M, 10: M})
                 r += 1
-            for label, k in (("Quoted before tax", "quoted"), ("Quoted total with tax", "quoted_total")):
-                cards.cell(r, 6, label).font = BOLD
-                t = cards.cell(r, 9, round(j[k], 2)); t.number_format = MONEY; t.font = BOLD
+            for label, k in (("Quoted before tax", "quoted"), ("Quoted total with tax", "quoted_total"),
+                             ("Cost of quoted items (Item List)", "quoted_cost")):
+                cards.cell(r, 2, label).font = BOLD
+                t = cards.cell(r, 6, round(j[k], 2)); t.number_format = M; t.font = BOLD
                 r += 1
         _link(cards.cell(r, 1, "Back to Summary"), "'Summary'!A1")
         r += 3
@@ -528,9 +659,9 @@ def build(con, company="", currency="", start=None, end=None, jobs_only=False, b
     else:
         lead = ["Customer:Job", "Customer", "Job", "Kind"]
         widths = [46, 34, 30, 10]
-    money_keys = (["quoted"] if quotes else []) + ["income", "cogs", "other", "cost", "profit"]
-    labels = {"quoted": "Quoted (before tax)", "income": "Income", "cogs": "Cost of sales", "other": "Other costs",
-              "cost": "Total cost", "profit": "Profit"}
+    money_keys = (["quoted", "quoted_cost"] if quotes else []) + ["income", "cogs", "other", "cost", "profit"]
+    labels = {"quoted": "Quoted (before tax)", "quoted_cost": "Quoted items at Item List cost", "income": "Income",
+              "cogs": "Cost of sales", "other": "Other costs", "cost": "Total cost", "profit": "Profit"}
     nums = [labels[k] for k in money_keys] + ["Margin", "First date", "Last date", "Lines"]
     _header(ws, 4, lead + nums, widths + [16] * len(money_keys) + [9, 12, 12, 8])
     n0 = len(lead) + 1
@@ -546,7 +677,7 @@ def build(con, company="", currency="", start=None, end=None, jobs_only=False, b
         for k, v in enumerate(vals, 2):
             ws.cell(r, k, v)
         for k, f in enumerate(money_keys, n0):
-            ws.cell(r, k, round(j[f], 2)).number_format = MONEY
+            ws.cell(r, k, round(j.get(f, 0.0), 2)).number_format = MONEY
         ws.cell(r, n0 + nm, j["margin"]).number_format = "0.0%"
         ws.cell(r, n0 + nm + 1, _d(j["first"])).number_format = "dd/mm/yyyy"
         ws.cell(r, n0 + nm + 2, _d(j["last"])).number_format = "dd/mm/yyyy"
@@ -558,39 +689,42 @@ def build(con, company="", currency="", start=None, end=None, jobs_only=False, b
         L = get_column_letter(k)
         c = ws.cell(r, k, f"=SUBTOTAL(9,{L}5:{L}{last})")
         c.number_format, c.font, c.border = MONEY, BOLD, TOP
-    ws.auto_filter.ref = f"A4:{get_column_letter(n0 + nm + 3)}{last}"
+    ws.auto_filter.ref = f"A4:{get_column_letter(n0 + nm + 3)}{max(last, 5)}"
     ws.freeze_panes = "B5"
 
     # ---- All lines
     al = wb.create_sheet("All lines")
     first = ["Job No", "Customer", "QuickBooks job"] if by == "jobno" else ["Customer:Job", "Customer", "Job"]
     _header(al, 1, first + ["Section", "Date", "Type", "Num", "Account", "Item code", "Item", "Description / memo",
-                            "Qty", "Rate", "Amount", "Name on line", "Matched"],
-            [16, 34, 30, 14, 12, 16, 14, 34, 16, 34, 46, 9, 13, 16, 34, 16])
+                            "Qty", "Unit selling price", "Unit cost", "Amount", "Name on line", "Matched"],
+            [16, 34, 30, 14, 12, 16, 14, 34, 16, 34, 46, 9, 14, 14, 16, 34, 16])
     for key in order:
         j = jobs[key]
         for l in j["lines"]:
+            sell, cost = (l["rate"], None) if l["sec"] == 0 else (None, l["rate"])
             al.append([j["title"], j["customer"], j["job"], SECTIONS[l["sec"]][0], _d(l["date"]), l["type"], l["num"],
-                       l["account"], l["code"], l["item"], l["memo"], l["qty"], l["rate"], round(l["amount"], 2),
+                       l["account"], l["code"], l["item"], l["memo"], l["qty"], sell, cost, round(l["amount"], 2),
                        display(l["name"]), l["via"] or ("job number" if by == "jobno" else "name")])
-    _formats(al, {5: "dd/mm/yyyy", 12: QTY, 13: MONEY, 14: MONEY})
-    al.auto_filter.ref = f"A1:P{max(al.max_row, 1)}"
+    _formats(al, {5: "dd/mm/yyyy", 12: QTY, 13: MONEY, 14: MONEY, 15: MONEY})
+    al.auto_filter.ref = f"A1:Q{max(al.max_row, 1)}"
     al.freeze_panes = "A2"
 
     # ---- Quotation lines
     if quotes:
         ql = wb.create_sheet("Quotation lines")
         _header(ql, 1, ["Job No", "Customer", "QuickBooks job", "Estimate", "Date", "Item code", "Item", "Description",
-                        "Qty", "Rate", "Amount", "Account", "Tax line"],
-                [16, 34, 30, 14, 12, 16, 34, 46, 9, 13, 16, 24, 8])
+                        "Qty", "Unit selling price", "Amount", "Unit cost (Item List)", "Cost (Item List)", "Margin",
+                        "Account", "Tax line"],
+                [16, 34, 30, 14, 12, 16, 34, 46, 9, 14, 16, 14, 16, 16, 24, 8])
         for key in order:
             j = jobs[key]
             for q in j["quote"]:
                 ql.append([j["title"], j["customer"], j["job"], q["num"], _d(q["date"]), q["code"], q["item"],
-                           q["desc"], q["qty"], q["rate"], round(q["amount"], 2), q["account"],
+                           q["desc"], q["qty"], q["rate"], round(q["amount"], 2), q["unit_cost"], q["cost"],
+                           (q["amount"] - q["cost"]) if q["cost"] is not None else None, q["account"],
                            "yes" if q["tax"] else ""])
-        _formats(ql, {5: "dd/mm/yyyy", 9: QTY, 10: MONEY, 11: MONEY})
-        ql.auto_filter.ref = f"A1:M{max(ql.max_row, 1)}"
+        _formats(ql, {5: "dd/mm/yyyy", 9: QTY, 10: MONEY, 11: MONEY, 12: MONEY, 13: MONEY, 14: MONEY})
+        ql.auto_filter.ref = f"A1:P{max(ql.max_row, 1)}"
         ql.freeze_panes = "A2"
     return wb, jobs
 
@@ -616,11 +750,12 @@ if __name__ == "__main__":
     ap.add_argument("--by", choices=("jobno", "customer"), default="jobno")
     ap.add_argument("--start"); ap.add_argument("--end")
     ap.add_argument("--jobs-only", action="store_true", help="with --by customer: only Customer:Job names")
+    ap.add_argument("--job", help="with --by jobno: only this job number (also works for a job that has only a quotation)")
     a = ap.parse_args()
     con = db.connect()
-    wb, jobs = build(con, webapp.COMPANY, webapp.CURRENCY, a.start, a.end, a.jobs_only, a.by)
+    wb, jobs = build(con, webapp.COMPANY, webapp.CURRENCY, a.start, a.end, a.jobs_only, a.by, a.job)
     wb.save(a.out)
-    tot = {k: sum(j[k] for j in jobs.values()) for k in ("income", "cogs", "other", "profit", "quoted")}
+    tot = {k: sum(j.get(k, 0.0) for j in jobs.values()) for k in ("income", "cogs", "other", "profit", "quoted")}
     print(f"{len(jobs)} cost cards -> {os.path.abspath(a.out)}")
     print("  income {income:,.2f}  cost of sales {cogs:,.2f}  other costs {other:,.2f}  profit {profit:,.2f}"
           "  quoted {quoted:,.2f}".format(**tot))
