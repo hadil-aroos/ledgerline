@@ -4,6 +4,7 @@
 {% block body %}
 <div class="top"><h1>Job cost cards</h1>
   <a class="btn accent" href="?{{ request.args.to_dict()|urlencode }}&format=xlsx&by=jobno">Excel by job number</a>
+  <a class="btn" href="?{{ request.args.to_dict()|urlencode }}&format=xlsx&by=jobno&quotes=all" title="Also every job number that so far has only a quotation. Large file, takes several minutes.">Excel: all job numbers incl. quotations</a>
   <a class="btn" href="?{{ request.args.to_dict()|urlencode }}&format=xlsx">Excel by customer</a>
   <a class="btn" href="?{{ request.args.to_dict()|urlencode }}&format=csv">Download CSV</a>
   <button class="btn" onclick="window.print()">Print</button></div>

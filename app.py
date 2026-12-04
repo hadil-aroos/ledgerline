@@ -824,8 +824,9 @@ def job_costs():
             abort(400)
         if jobno:
             by = "jobno"
+        all_quotes = by == "jobno" and request.args.get("quotes") == "all"
         wb, built = job_costs_xlsx.build(con, COMPANY, CURRENCY, start, end, jobs_only=(scope == "jobs"), by=by,
-                                         job=jobno[0] if jobno else None)
+                                         job=jobno[0] if jobno else None, all_quotes=all_quotes)
         if jobno and not built:
             abort(404)
         audit("export", f"job cost card {jobno[0]} (Excel)" if jobno else "job cost cards (Excel)")
